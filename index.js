@@ -4,7 +4,7 @@ import cron from "node-cron";
 import { readFileSync, existsSync } from "fs";
 import { sendMail } from "./graph.js";
 import { fetchLatestReportRows } from "./report.js";
-import { computeDueGroups, targetMonth } from "./due.js";
+import { computeDueGroups, targetMonth, reportCoverage } from "./due.js";
 import { buildReminderEmail } from "./template.js";
 import { dropEnrolled } from "./enrolled.js";
 
@@ -12,6 +12,8 @@ const REPORT_MAILBOX = process.env.REPORT_MAILBOX;
 const SENDER_MAILBOX = process.env.GRAPH_SENDER_MAILBOX;
 const DRY_RUN = process.env.DRY_RUN !== "false"; // default to safe/dry unless explicitly disabled
 const DRY_RUN_RECIPIENT = process.env.DRY_RUN_RECIPIENT || "brandon.roberts@baraelectrical.com.au";
+// Who hears about a run that was stopped because the report looked wrong.
+const ALERT_RECIPIENT = process.env.ALERT_RECIPIENT || DRY_RUN_RECIPIENT;
 
 // Exchange Online throttles app-only sendMail at roughly 30 messages/minute per mailbox, and
 // a full run is 180+ emails from the one sender. Pace under that ceiling instead of firing
@@ -76,6 +78,29 @@ export async function run() {
 
   const { rows, receivedDateTime, sourceUrl } = await fetchLatestReportRows(REPORT_MAILBOX);
   console.log(`[run] Report loaded — ${rows.length} rows, received ${receivedDateTime}, source ${sourceUrl}`);
+
+  // Stop before sending if the report doesn't reach past the month being reminded about.
+  // Returns normally (not a throw) so Railway's on-failure restart doesn't re-run and re-alert.
+  const coverage = reportCoverage(rows, runDate);
+  if (!coverage.covered) {
+    const fmt = d => (d ? d.toLocaleDateString("en-AU") : "none");
+    const { year: y, month: m } = targetMonth(runDate);
+    const label = new Date(y, m, 1).toLocaleDateString("en-AU", { month: "long", year: "numeric" });
+    const msg = `Annual reminders NOT sent: the AroFlo "Annual Reminder Email Report" only reaches ${fmt(coverage.newest)}, but this run needs jobs completed up to ${fmt(new Date(coverage.needFrom - 1))} (${label}). Check the report's Date Completed filter, then run again.`;
+    console.error(`[run] ${msg}`);
+    try {
+      await sendMail(SENDER_MAILBOX, {
+        subject: "Annual reminders stopped: report is missing recent jobs",
+        html: `<p>${msg}</p><p>Report received ${receivedDateTime}.</p>`,
+        to: [ALERT_RECIPIENT],
+        attachments: [],
+      });
+    } catch (err) {
+      console.error("[run] Alert email failed:", err.message);
+    }
+    await logActivity(msg);
+    return { sent: 0, failed: 0, groups: 0, stopped: msg };
+  }
 
   const { groups, dropped } = await dropEnrolled(computeDueGroups(rows, runDate), { dashboardUrl: LOG_API, secret: process.env.LOG_API_SECRET });
   if (dropped) console.log(`[run] ${dropped} ECC reminder(s) left out: those properties are enrolled for recurring ECCs`);
