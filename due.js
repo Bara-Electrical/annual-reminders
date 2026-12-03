@@ -46,6 +46,22 @@ export function targetMonth(runDate) {
   return { year: Math.floor(total / 12), month: ((total % 12) + 12) % 12 };
 }
 
+// The AroFlo report is a saved report with its own date filter. Until 3 Dec 2026 it was set
+// to "Last Year", so it silently stopped at 31 Dec of the previous year and the January 2026
+// run found 23 properties instead of ~500. Before sending anything, check the report actually
+// reaches past the end of the month being reminded about. Returns the newest "Completed Date"
+// in the report and whether it covers the target month.
+export function reportCoverage(rows, runDate = new Date()) {
+  const { year, month } = targetMonth(runDate);
+  const needFrom = new Date(year, month + 1, 1); // first day after the target month
+  let newest = null;
+  for (const row of rows) {
+    const d = parseDate(row["Completed Date"]);
+    if (d && (!newest || d > newest)) newest = d;
+  }
+  return { covered: !!newest && newest >= needFrom, newest, needFrom };
+}
+
 export function computeDueGroups(rows, runDate = new Date()) {
   const { year: targetYear, month: targetMon } = targetMonth(runDate);
 
