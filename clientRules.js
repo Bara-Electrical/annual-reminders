@@ -49,6 +49,21 @@ export const CLIENT_RULES = {
   // just get default behaviour, same as any client with no entry here.
 };
 
+// Contacts who asked for their reminders to go to a different address. AroFlo's "Reported
+// By Email" on old jobs still holds the old address, so swap it before any client rule runs.
+// Keys are lower case.
+export const EMAIL_REPLACEMENTS = {
+  // Shari Bridle, 3 Dec 2026: Danielle has left Professionals Armadale, send to Shari.
+  "dbaker@armadalerealestate.com.au": "sbridle@armadalerealestate.com.au",
+  // Robyn Lee, 3 Dec 2026: her own address is not for property mail, use the PropertyMe inbox.
+  "robyn@loopleasing.com.au": "loopleasing@email.propertyme.com",
+};
+
+export function replaceEmail(email) {
+  const key = String(email ?? "").trim().toLowerCase();
+  return EMAIL_REPLACEMENTS[key] ?? key;
+}
+
 export function isECC(taskType) {
   const t = String(taskType ?? "");
   return /electrical compliance/i.test(t) && !/air con/i.test(t);
@@ -58,7 +73,8 @@ export function isECC(taskType) {
 // surviving item annotated with its effective recipient list.
 export function applyClientRules(dueItems) {
   const out = [];
-  for (const item of dueItems) {
+  for (const original of dueItems) {
+    const item = { ...original, reportedByEmail: replaceEmail(original.reportedByEmail) };
     const rule = CLIENT_RULES[item.clientName];
     if (!rule) {
       out.push({ ...item, recipients: [item.reportedByEmail] });
